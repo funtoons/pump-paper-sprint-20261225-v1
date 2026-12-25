@@ -10,10 +10,10 @@ const LAMPORTS = 1_000_000_000;
 // ---- so the same rules generalise to the unseen final window) ----
 const P = {
   // entry universe
-  minRealSol: 2.5, // curve must already hold real SOL (some traction)
-  maxRealSol: 140, // avoid near-complete curves where upside is capped
-  minTrades: 14, // observed trades before a mint is eligible
-  minAgeSlots: 40,
+  minRealSol: 0.5, // curve must already hold real SOL (some traction)
+  maxRealSol: 20, // avoid near-complete curves where upside is capped
+  minTrades: 0, // observed trades before a mint is eligible
+  minAgeSlots: 80,
   // momentum window (~5 minutes at 0.4s slots)
   winSlots: 750,
   minNetFlowSol: 0.55, // net buy flow inside the window
@@ -23,17 +23,17 @@ const P = {
   maxMove: 0.85, // not already parabolic
   maxExtension: 0.38, // price vs. price ~250 slots ago
   // sizing
-  sizeFracOfReserve: 0.009, // just under the 1% per-batch order cap
-  maxSizeSol: 0.5,
-  minSizeSol: 0.025,
+  sizeFracOfReserve: 0.0095, // just under the 1% per-batch order cap
+  maxSizeSol: 0.2,
+  minSizeSol: 0.008,
   cashFracCap: 0.14,
   // exits
-  takeProfit: 0.2,
-  trailArm: 0.1, // trailing stop arms after +10%
-  trailGap: 0.07, // sell on 7% give-back from the peak
-  stopLoss: -0.09,
-  timeStopSlots: 5200, // ~35 min
-  staleSlots: 1800, // no trades at all -> leave
+  takeProfit: 0.35,
+  trailArm: 0.18, // trailing stop arms after +10%
+  trailGap: 0.1, // sell on 7% give-back from the peak
+  stopLoss: -0.1,
+  timeStopSlots: 3000, // ~35 min
+  staleSlots: 900, // no trades at all -> leave
   // guardrail activity fallback (needs >=20 round-trip coins)
   guardAfterSlots: 90000,
   guardTargetCoins: 26,
@@ -41,8 +41,8 @@ const P = {
   // risk brakes (drawdown limit is 50%; brake far earlier)
   brakeEquitySol: 7.2,
   haltEquitySol: 5.8,
-  cooldownSlots: 2600, // per-mint re-entry cooldown after an exit
-  buySlippageBps: 350,
+  cooldownSlots: 3000, // per-mint re-entry cooldown after an exit
+  buySlippageBps: 500,
   sellSlippageBps: 600,
 };
 
@@ -366,17 +366,15 @@ function decide(batch: any): any[] {
       const move = m.price / w.startPrice - 1;
       const extension = m.price / w.refPrice - 1;
       const buyRatio = w.buys / Math.max(1, w.buys + w.sells);
-      const strong =
-        w.netFlow >= P.minNetFlowSol &&
-        w.buyers >= P.minBuyers &&
-        buyRatio >= P.minBuyRatio &&
-        move >= P.minMove &&
-        move <= P.maxMove &&
-        extension <= P.maxExtension &&
-        w.lastBuy &&
-        w.biggestSell <= Math.max(0.6, w.netFlow * 0.9);
+      // Young-survivor entry: a coin that is still trading on a buy at
+      // least 80 slots after creation but has only a handful of trades
+      // and modest real reserves. Practice-window evidence: chasing
+      // confirmed momentum, breakouts and dip-buying all bled curve
+      // fees (125 bps a side) faster than their gross edge, while this
+      // quiet-start cohort was the only one near break-even after fees.
+      const strong = m.trades <= 3 && w.lastBuy;
       if (strong) {
-        const score = w.netFlow * (0.5 + buyRatio) * (1 + Math.min(move, 0.5));
+        const score = m.rq * (0.5 + buyRatio) + Math.max(0, w.netFlow);
         candidates.push({ m, score, guard: false });
       } else if (
         guardNeeded &&
